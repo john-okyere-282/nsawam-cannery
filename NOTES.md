@@ -29,3 +29,14 @@
 - Behaviour change (deliberate): an unreadable file used to print a message and continue; now the job fails. Output on good data is unchanged.
 - Test: a file with `...,STANDARD,abc` makes `run` exit 1 with `bad record at data\ZZ_bad.log:1`; after removing it, run reports 822257 / 73815 / 740 again.
 - Stress after: 500x8 and 200x16 all correct, readers opened == closed.
+
+## Step 5: Make a new kind of record impossible to miss
+- Problem: the old if / else-if on a type string silently ignored any type it did not know. A new REWORK type would have vanished from every total with no error.
+- Change: `sealed interface RunRecord` with one record per kind (`Standard`, `QualityHold`). Counting rules live in one method, `apply`, which is a `switch` over the sealed type with NO `default`.
+- Two safety nets:
+  1. Code side: adding `record Rework ... implements RunRecord` without a case in `apply` fails to compile ("the switch statement does not cover all possible input values"). Verified on a temp copy.
+  2. Data side: a log line with an unknown type name throws `unknown record type: REWORK` and fails the job. Strings cannot be checked by the compiler, so `parse` is the one place with a default, and it throws.
+- Why a `default` would be wrong: it satisfies the compiler for any new type, so the new type falls into it and is dropped, which is the original bug again.
+- Behaviour change (deliberate): unknown types used to be skipped silently; now they fail the job. Output on good data is unchanged (822257 / 73815 / 740).
+- To add Rework later: (1) add a record to RunRecord, (2) add a case in `parse`, (3) add a case in `apply`. The compiler enforces (3).
+- Stress after: 500x8 and 200x16 all correct, readers opened == closed.

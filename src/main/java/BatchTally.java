@@ -42,24 +42,50 @@ public class BatchTally {
             int lineNo = 0;
             while ((line = r.readLine()) != null) {
                 lineNo++;
-                String[] p = line.split(",");
-                String key, id, type;
-                long value;
+                RunRecord rec;
                 try {
-                    key = p[0];
-                    id = p[1];
-                    type = p[2];
-                    value = Long.parseLong(p[3]);
-                } catch (ArrayIndexOutOfBoundsException | NumberFormatException e) {
+                    rec = RunRecord.parse(line);
+                } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
                     throw new IllegalStateException("bad record at " + f + ":" + lineNo + ": " + line, e);
                 }
-                if (type.equals("STANDARD")) {
-                    totals.merge(key, value, Long::sum);
-                } else if (type.equals("QUALITY_HOLD")) {
-                    heldCases.add(value);
-                    warnings.add("Held: " + value + " cases on " + key + ", run " + id);
-                }
+                apply(rec);
             }
+        }
+    }
+
+    // The only place that decides how each kind of record is counted. This switch has no
+    // "default" on purpose: RunRecord is sealed, so adding a new kind of record (e.g. Rework)
+    // makes this method fail to compile until its counting rule is written here.
+    void apply(RunRecord rec) {
+        switch (rec) {
+            case RunRecord.Standard s ->
+                totals.merge(s.line(), s.cases(), Long::sum);
+            case RunRecord.QualityHold h -> {
+                heldCases.add(h.cases());
+                warnings.add("Held: " + h.cases() + " cases on " + h.line() + ", run " + h.id());
+            }
+        }
+    }
+
+    // One kind of production run per implementation. "sealed" tells the compiler the full list.
+    sealed interface RunRecord {
+        String line();
+        String id();
+        long cases();
+
+        record Standard(String line, String id, long cases) implements RunRecord {}
+        record QualityHold(String line, String id, long cases) implements RunRecord {}
+
+        // Turns one log line into a record. An unknown type name is an error, never skipped,
+        // so a new kind of record in the logs cannot be silently left out of the totals.
+        static RunRecord parse(String text) {
+            String[] p = text.split(",");
+            long cases = Long.parseLong(p[3]);
+            return switch (p[2]) {
+                case "STANDARD" -> new Standard(p[0], p[1], cases);
+                case "QUALITY_HOLD" -> new QualityHold(p[0], p[1], cases);
+                default -> throw new IllegalArgumentException("unknown record type: " + p[2]);
+            };
         }
     }
 
