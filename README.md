@@ -43,6 +43,85 @@ java -cp "target/classes;target/test-classes" BatchTallyTest     # use ':' inste
 ```
 Run them before and after any change, especially when adding a new kind of run record.
 
+## Architecture
+
+The whole program is one source file, `BatchTally.java`. The diagrams show how a run flows and how record kinds are modelled.
+
+### How a run flows
+
+```mermaid
+flowchart TD
+    CLI["main: run / stress / generate"] --> TALLY["tally(threads)"]
+    TALLY --> LIST["listData(): *.log files in data/"]
+    LIST --> POOL["Fixed thread pool, one task per file"]
+    POOL --> PF["processFile(path)"]
+    PF --> READ["openLog: reader closed by try-with-resources"]
+    READ --> PARSE["RunRecord.parse(line)"]
+    PARSE -->|"bad line or unknown type"| FAIL["IllegalStateException with file and line number"]
+    PARSE --> APPLY["apply(record): switch with no default"]
+    APPLY --> TOT["totals: ConcurrentHashMap, merge per line"]
+    APPLY --> HELD["heldCases: LongAdder"]
+    APPLY --> WARN["warnings: concurrent Set"]
+    FAIL --> FUT["Future.get() in tally rethrows, job fails"]
+    POOL --> WAIT["invokeAll with 1 minute timeout, then get() on every Future"]
+    WAIT --> SUM["Sum totals and report"]
+    TOT --> SUM
+    HELD --> SUM
+    WARN --> SUM
+```
+
+### Record kinds (how Rework is added safely)
+
+```mermaid
+classDiagram
+    class RunRecord {
+        <<sealed interface>>
+        +line() String
+        +id() String
+        +cases() long
+        +parse(text) RunRecord
+    }
+    class Standard {
+        <<record>>
+    }
+    class QualityHold {
+        <<record>>
+    }
+    class Rework {
+        <<record, future>>
+    }
+    class BatchTally {
+        +totals ConcurrentHashMap
+        +heldCases LongAdder
+        +warnings Set
+        +apply(RunRecord)
+        +processFile(Path)
+        +tally(threads) long
+    }
+    RunRecord <|.. Standard
+    RunRecord <|.. QualityHold
+    RunRecord <|.. Rework
+    BatchTally ..> RunRecord : apply() switches over every kind
+```
+
+Adding `Rework` means a new record, a `case` in `parse`, and a `case` in `apply`. The `switch` in `apply` has no `default`, so the build fails until the new kind has a counting rule. A log line with an unknown type fails the job instead of being skipped. `Rework` is shown as a future kind and does not exist in the code yet.
+
+### Shared state and the tool used for each
+
+| Shared field | Type | Why |
+|---|---|---|
+| `totals` | `ConcurrentHashMap<String, Long>` with `merge` | One atomic read-add-write per line |
+| `heldCases` | `LongAdder` | Many threads adding to one number without a lock |
+| `warnings` | `ConcurrentHashMap.newKeySet()` | Atomic add-if-absent |
+
+## Documentation
+
+| File | What it holds |
+|---|---|
+| `DIAGNOSIS.md` | The check-in written before any code change, then the full diagnosis and the before and after stress table |
+| `DESIGN.md` | Each design decision, the alternative rejected and why, and the steps to add Rework |
+| `NOTES.md` | A step-by-step log of the work, for study and for the live review |
+
 ## What to hand in
 
 See the lab brief: DIAGNOSIS.md, committed before your first code change and using the
