@@ -56,7 +56,7 @@ Every wrong total and every crash needs two or more threads working at the same 
 
 ## Defect 2: Worker threads crash and drop the rest of their file
 
-**Where:** `addWarning` loops over the shared `ArrayList` with a for-each while other threads add to it. The stack trace showed `ArrayList$Itr.next` called from `addWarning` (line 62). This is consistent with a `ConcurrentModificationException`; the first line of the trace was cut off in my capture, so I did not confirm the exact name. Concurrent writes to the `HashMap` and `ArrayList` can also corrupt them.
+**Where:** `addWarning` loops over the shared `ArrayList` with a for-each while other threads add to it. The stack trace shows `ArrayList$Itr.next` called from `addWarning` (line 62), and the exception is `java.util.ConcurrentModificationException`. I confirmed this by running the original code (commit `82ba0d6`) 12 times with `run` and reading the first line of every worker crash: all of them were `java.util.ConcurrentModificationException`. The list iterator detects that the list changed during the loop and throws.
 
 **Why it is intermittent:** it only happens if another thread adds to the list during the exact moment of the loop. At 2 threads, 5 of 50 runs crashed. At 16 threads, 17 of 50 did (the 16-thread run was a separate 50-run experiment). Over 500 runs on 8 threads, 120 to 178 runs had a crash.
 
@@ -95,5 +95,5 @@ The morning shift uses these totals to decide what is ready to ship and what is 
 | Fixed | `stress 500 8` | 0, 0, 0 | 0, 0, 0 | 75000 / 75000 |
 | Fixed | `stress 200 16` | 0, 0, 0 | 0, 0, 0 | 30000 / 30000 |
 
-The fixed program also passes the test suite (13 checks), which includes 20 runs each on 1, 2, 8, 16 and 32 threads.
+The fixed program also passes the test suite (17 checks), which includes 5 runs each on 1, 2, 8, 16 and 32 threads (configurable with `-Dtally.test.runs`).
 I did not measure run time, so I make no speed claim.

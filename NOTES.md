@@ -47,3 +47,18 @@
 - What it checks (13 checks): totals correct on 1/2/8/16/32 threads x 20 runs; readers opened == closed; Standard and QualityHold counting rules and duplicate-note handling; unknown type and non-numeric count rejected; a short line fails the file and names the line (uses a temp file, never touches data/).
 - Proof the tests can fail: in a throwaway copy I put back the lost-update code (`put(getOrDefault + v)`). The 1-thread check still passed, and the 2/8/16/32-thread checks all failed (20 of 20 runs wrong).
 - Result on the real code: 13 checks, 0 failed.
+
+## Step 7: Documentation and evidence
+- Before and after stress table (3 repeats each) and the full diagnosis are in DIAGNOSIS.md. Design reasoning is in DESIGN.md. Mermaid diagrams are in README.md.
+- Most dangerous defect: lost updates, because the totals look normal and are wrong, and differ from run to run.
+
+## Step 8: Hygiene review fixes
+A review of the submission found these problems. Each one and its fix:
+- Readability: removed the leftover "right?" comment and wrote a plain reason the shared types are safe; renamed `expectedScalar` to `expectedHeld`; replaced wildcard imports with explicit ones.
+- Structure: moved `generate()` out of the production class into `DataGenerator`; split `tally` into `processAllFiles` (orchestration and timeout) and `grandTotal` (aggregation).
+- Robustness: `parse` now checks for exactly 4 fields and throws a clear message, so no `ArrayIndexOutOfBoundsException` is used for control flow; the type is checked before the count; a `CancellationException` from the timeout is turned into a `TimeoutException`.
+- Observability: the stress harness now prints the stack trace of a crashed worker.
+- Configuration: `FILES` and `RECORDS_PER_FILE` moved to `DataGenerator` and labelled as sample-data settings. Removed `pom.xml` so there is one build path (`javac`).
+- Tests: no static mutable state; load size reduced to 5 per thread count and configurable; 4 new checks (field count x2, type before count, timeout). 17 checks pass, 5 runs in a row. Mutation check: the old lost-update bug still fails the 2/8/16/32-thread checks.
+- Docs: README now says it documents the corrected program and uses portable commands; DIAGNOSIS.md now states the confirmed exception (`ConcurrentModificationException`, seen in 12 runs of the original) instead of hedging.
+- Verified after the changes: stress 500x8 and 200x16 all correct with readers opened == closed; `run` prints 822257 / 73815 / 740; regenerating the data leaves `data/` unchanged in git.

@@ -22,13 +22,14 @@ The goal throughout: the totals are right every time, without serializing the wo
 ## 3. Make failures visible
 - **Chosen:** `invokeAll(tasks, 1, MINUTES)` and then `get()` on every `Future`, inside `try (ExecutorService pool = ...)`.
   - `get()` rethrows a task's exception in the main thread, so a failed file fails the job.
-  - A task still running at the timeout is cancelled, and `get()` throws for it, so a timeout cannot pass unnoticed.
+  - A task still running at the timeout is cancelled. `get()` then throws a `CancellationException`, which `processAllFiles` turns into a `TimeoutException("tally did not finish within PT1M")`, so a timeout is reported as a timeout and not mistaken for a failed file.
   - The pool closes itself.
+- **Structure:** `tally` clears the tallies, calls `processAllFiles` (orchestration and timeout policy), then `grandTotal` (aggregation). Each has one job.
 - **Rejected:** keeping `execute` and an uncaught-exception handler, which only counts crashes and still prints a wrong total.
 - **Decision on bad data:** fail the whole job, not skip the file. A total the morning shift trusts but that is missing a file is worse than a job that stops and gets looked at.
 - **Deliberate behaviour changes (output on good data is identical):**
   - An unreadable file used to print a message and continue; now the job fails.
-  - A malformed line fails with the file name and line number.
+  - A malformed line fails with the file name and line number. `parse` checks the line has exactly 4 fields and throws a clear `IllegalArgumentException` if not, so no exception is used as control flow. It checks the type before the count, so a bad count on an unknown type reports the unknown type.
   - An unknown record type used to be skipped; now the job fails.
 
 ## 4. A sealed type for record kinds (how Rework is added safely)
@@ -46,10 +47,18 @@ Step 3 is enforced. If it is forgotten, the build fails with "the switch stateme
 I do not know the counting rules for Rework, so I did not invent any.
 
 ## 5. Improvement: automated tests
-- **Chosen:** `src/test/java/BatchTallyTest.java`, a plain Java program (exit 0 or 1) with 13 checks.
-- **Why:** the stress harness only compares totals. The tests also check the counting rule for each record kind, that readers are closed, and that bad input fails with a useful message. They give the next engineer, especially the one adding Rework, a quick way to find out whether they broke the counting.
+- **Chosen:** `src/test/java/BatchTallyTest.java`, a plain Java program (exit 0 or 1) with 17 checks.
+- **Why:** the stress harness only compares totals. The tests also check the counting rule for each record kind, that readers are closed, that bad input fails with a useful message, and that a timeout is reported as a timeout. They give the next engineer, especially the one adding Rework, a quick way to find out whether they broke the counting.
 - **Why no JUnit:** the README promises no dependencies.
-- **They can fail:** with the lost-update code put back in a throwaway copy, the 2, 8, 16 and 32-thread checks all failed.
+- **Load size:** 5 tallies per thread count by default (25 in total), configurable with `-Dtally.test.runs`. The heavy repetition stays in the stress harness. A mutation check showed the lighter load test still catches the old bug.
+- **Test state:** counters live on a test instance, not in static fields, so adding tests does not create order dependence.
+- **They can fail:** with the lost-update code put back in a throwaway copy, the 2, 8, 16 and 32-thread checks all failed (5 of 5 runs wrong).
+
+## 6. Keeping production and tooling separate
+- **Sample-data generation** moved to its own class, `DataGenerator`. The job (`BatchTally`) no longer contains data-generation code, and `FILES` and `RECORDS_PER_FILE` now sit next to the generator, labelled as sample-data settings and not job limits.
+- **One build path:** I removed `pom.xml`. The project documents `javac` and has no dependencies, and the POM was not used by the README or the tests, so two build paths could disagree. If the project later needs dependencies or a packaged jar, add Maven back and make it the single path.
+- **Portable commands:** build and test use one classpath entry (`target/classes`), so no `;` or `:` separator is needed on any operating system.
+- **Crash visibility in the stress harness:** the uncaught-exception handler now prints the crashed thread's stack trace as well as counting it.
 
 ## Limits
 - Counting is correct as long as the log files are well-formed. Bad data now stops the job instead of being skipped.
