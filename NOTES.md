@@ -8,7 +8,15 @@
 - Committed DIAGNOSIS.md before the first code change, because the brief requires it.
 
 ## Step 2: Fix the reader leak
-- Change: 	ry (BufferedReader r = openLog(f)) { ... } in processFile (try-with-resources).
-- Why: close() is called automatically when the block exits, normally or by exception. A manual close() at the end is skipped if an exception happens first. inally works but is longer and easier to get wrong.
+- Change: 	try (BufferedReader r = openLog(f)) { ... } in processFile (try-with-resources).
+- Why: close() is called automatically when the block exits, normally or by exception. A manual close() at the end is skipped if an exception happens first. finally works but is longer and easier to get wrong.
 - Result: readers opened 7500, closed 7500 on both 1 and 8 threads. Closed even in runs where a worker crashed (14 of 50 at 8 threads), because the close runs during exception unwinding.
 - Still broken (expected): totals wrong and workers crash at 8 threads. Those are separate defects (steps 3 and 4).
+
+## Step 3: Fix the data races
+- heldCases: long -> LongAdder. Built for many threads adding to one number; per-thread cells are summed on read, so no lock.
+- totals: HashMap + get/put -> ConcurrentHashMap + merge(key, value, Long::sum). merge is one atomic read-add-write per key; different lines do not block each other.
+- warnings: ArrayList + manual loop -> ConcurrentHashMap.newKeySet(). The original was a set in disguise (add only if absent); Set.add does check-and-insert atomically. This also removed the loop that threw the exception.
+- Rejected: synchronized on processFile. Correct but one thread at a time, so it throws away the point of the pool.
+- Stress after: 500x8, 200x2, 200x16, 300x32 all 0 wrong, 0 crashes, readers opened == closed.
+- Side effect: the worker crashes stopped, because they were caused by the shared ArrayList. A task that throws for another reason (e.g. a malformed line) would still die silently. That is step 4.
