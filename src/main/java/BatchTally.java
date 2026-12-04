@@ -36,15 +36,23 @@ public class BatchTally {
     }
 
     // Read one log file and add its records to the shared tallies.
-    void processFile(Path f) {
+    void processFile(Path f) throws IOException {
         try (BufferedReader r = openLog(f)) {
             String line;
+            int lineNo = 0;
             while ((line = r.readLine()) != null) {
+                lineNo++;
                 String[] p = line.split(",");
-                String key = p[0];
-                String id = p[1];
-                String type = p[2];
-                long value = Long.parseLong(p[3]);
+                String key, id, type;
+                long value;
+                try {
+                    key = p[0];
+                    id = p[1];
+                    type = p[2];
+                    value = Long.parseLong(p[3]);
+                } catch (ArrayIndexOutOfBoundsException | NumberFormatException e) {
+                    throw new IllegalStateException("bad record at " + f + ":" + lineNo + ": " + line, e);
+                }
                 if (type.equals("STANDARD")) {
                     totals.merge(key, value, Long::sum);
                 } else if (type.equals("QUALITY_HOLD")) {
@@ -52,17 +60,19 @@ public class BatchTally {
                     warnings.add("Held: " + value + " cases on " + key + ", run " + id);
                 }
             }
-        } catch (IOException e) {
-            System.out.println("could not read " + f + ": " + e.getMessage());
         }
     }
 
     long tally(int threads) throws Exception {
         totals.clear(); heldCases.reset(); warnings.clear();
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        for (Path f : listData()) pool.execute(() -> processFile(f));
-        pool.shutdown();
-        pool.awaitTermination(1, TimeUnit.MINUTES);
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            List<Callable<Void>> tasks = new ArrayList<>();
+            for (Path f : listData()) tasks.add(() -> { processFile(f); return null; });
+            // invokeAll waits for every task (cancelling any still running after the timeout).
+            // get() rethrows a task's failure here, so a failed or cancelled file fails the job
+            // instead of silently leaving a short total.
+            for (Future<Void> result : pool.invokeAll(tasks, 1, TimeUnit.MINUTES)) result.get();
+        }
         long grand = 0;
         for (long v : totals.values()) grand += v;
         return grand;

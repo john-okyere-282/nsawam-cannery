@@ -20,3 +20,12 @@
 - Rejected: synchronized on processFile. Correct but one thread at a time, so it throws away the point of the pool.
 - Stress after: 500x8, 200x2, 200x16, 300x32 all 0 wrong, 0 crashes, readers opened == closed.
 - Side effect: the worker crashes stopped, because they were caused by the shared ArrayList. A task that throws for another reason (e.g. a malformed line) would still die silently. That is step 4.
+
+## Step 4: Failures must be visible
+- Problem: `pool.execute` plus an unchecked `awaitTermination` meant a task that threw (bad line, unreadable file) died silently, and a timeout went unnoticed. The result was a quietly short total.
+- Decision: fail loudly. A wrong total the morning shift trusts is worse than a failed job that someone investigates.
+- Change: `invokeAll(tasks, 1, MINUTES)` then `get()` on every Future (rethrows a task's exception in the main thread, and a timed-out task is cancelled so get() throws too). Pool is closed by try-with-resources.
+- `processFile` now throws IOException instead of printing and continuing, and a malformed line throws a clear error with file and line number.
+- Behaviour change (deliberate): an unreadable file used to print a message and continue; now the job fails. Output on good data is unchanged.
+- Test: a file with `...,STANDARD,abc` makes `run` exit 1 with `bad record at data\ZZ_bad.log:1`; after removing it, run reports 822257 / 73815 / 740 again.
+- Stress after: 500x8 and 200x16 all correct, readers opened == closed.
