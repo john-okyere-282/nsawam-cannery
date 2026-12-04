@@ -34,6 +34,15 @@ Run `stress` first, before changing anything. It is your evidence: note how many
 come out wrong, how many had a worker thread crash, and the count of log readers opened
 and closed. Run it again after each fix.
 
+## Tests
+Dependency-free tests live in `src/test/java/BatchTallyTest.java`. They exit 0 if all pass and 1 if any fail.
+```bash
+javac -d target/classes src/main/java/BatchTally.java
+javac -cp target/classes -d target/test-classes src/test/java/BatchTallyTest.java
+java -cp "target/classes;target/test-classes" BatchTallyTest     # use ':' instead of ';' on Linux/macOS
+```
+Run them before and after any change, especially when adding a new kind of run record.
+
 ## What to hand in
 
 See the lab brief: DIAGNOSIS.md, committed before your first code change and using the

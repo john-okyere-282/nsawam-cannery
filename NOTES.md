@@ -40,3 +40,10 @@
 - Behaviour change (deliberate): unknown types used to be skipped silently; now they fail the job. Output on good data is unchanged (822257 / 73815 / 740).
 - To add Rework later: (1) add a record to RunRecord, (2) add a case in `parse`, (3) add a case in `apply`. The compiler enforces (3).
 - Stress after: 500x8 and 200x16 all correct, readers opened == closed.
+
+## Step 6: Improvement - automated tests (`src/test/java/BatchTallyTest.java`)
+- Why this one: the business wants trustworthy numbers and a safe way to add Rework. Tests keep that true after we leave. The stress harness only checks totals; it does not check the counting rule per record kind, or that bad input fails.
+- Why no JUnit: the README promises plain Java with no dependencies, so the tests are a plain program (exit 0 pass / 1 fail).
+- What it checks (13 checks): totals correct on 1/2/8/16/32 threads x 20 runs; readers opened == closed; Standard and QualityHold counting rules and duplicate-note handling; unknown type and non-numeric count rejected; a short line fails the file and names the line (uses a temp file, never touches data/).
+- Proof the tests can fail: in a throwaway copy I put back the lost-update code (`put(getOrDefault + v)`). The 1-thread check still passed, and the 2/8/16/32-thread checks all failed (20 of 20 runs wrong).
+- Result on the real code: 13 checks, 0 failed.
